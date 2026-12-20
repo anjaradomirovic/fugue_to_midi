@@ -70,6 +70,11 @@ public final class Lexer {
             return;
         }
 
+        if (c == 'R') {                            // rest: R/4
+            rest(start, startLine, startColumn);
+            return;
+        }
+
         if (isPitchLetter(c)) {                    // note (C4/4) or pitch class (C)
             noteOrPitchClass(start, startLine, startColumn);
             return;
@@ -125,6 +130,21 @@ public final class Lexer {
             throw error(startLine, startColumn, "note must have a duration, e.g. C4/4");
         }
 
+        readDuration(startLine, startColumn);
+        add(NOTE, source.substring(start, current), startLine, startColumn);
+    }
+
+    /** The letter R has already been read. The spelling is: REST: 'R' '/' duration, e.g. R/4. */
+    private void rest(int start, int startLine, int startColumn) {
+        if (!match('/')) {
+            throw error(startLine, startColumn, "rest must have a duration, e.g. R/4");
+        }
+        readDuration(startLine, startColumn);
+        add(REST, source.substring(start, current), startLine, startColumn);
+    }
+
+    /** Reads the digits after the '/' and checks that they are an allowed duration. */
+    private void readDuration(int startLine, int startColumn) {
         int durationStart = current;
         while (isDigit(peek())) consume();
         String duration = source.substring(durationStart, current);
@@ -133,9 +153,8 @@ public final class Lexer {
                     "invalid duration '/" + duration + "' (allowed: 1, 2, 4, 8, 16)");
         }
         if (isIdentPart(peek())) {
-            throw error(startLine, startColumn, "invalid note spelling");
+            throw error(startLine, startColumn, "invalid spelling");
         }
-        add(NOTE, source.substring(start, current), startLine, startColumn);
     }
 
     private static Token.Kind keywordOrIdent(String text) {
@@ -152,6 +171,8 @@ public final class Lexer {
             case "transpose" -> TRANSPOSE;
             case "invert" -> INVERT;
             case "retrograde" -> RETROGRADE;
+            case "augment" -> AUGMENT;
+            case "diminish" -> DIMINISH;
             default -> IDENT;
         };
     }

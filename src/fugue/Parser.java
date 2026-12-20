@@ -63,13 +63,15 @@ public final class Parser {
         return new Ast.Header(tonic, mode, beats, beatUnit, tempo, voices);
     }
 
-    // definition = IDENT "=" NOTE { NOTE } ";" ;
+    // definition = IDENT "=" ( NOTE | REST ) { NOTE | REST } ";" ;
     private Ast.Definition definition() {
         Token name = consume(IDENT, "expected a name");
         consume(ASSIGN, "expected '=' after the name");
         List<Token> notes = new ArrayList<>();
-        do { notes.add(consume(NOTE, "expected a note, e.g. C4/4")); }
-        while (check(NOTE));
+        do {
+            if (check(NOTE) || check(REST)) notes.add(tokens.get(current++));
+            else throw error(peek(), "expected a note (e.g. C4/4) or a rest (e.g. R/4)");
+        } while (check(NOTE) || check(REST));
         consume(SEMICOLON, "expected ';' after the notes");
         return new Ast.Definition(name, notes);
     }
@@ -100,7 +102,9 @@ public final class Parser {
     //          | "answer" "(" material ")"
     //          | "transpose" "(" material "," signedNumber ")"
     //          | "invert" "(" material ")"
-    //          | "retrograde" "(" material ")" ;
+    //          | "retrograde" "(" material ")"
+    //          | "augment" "(" material ")"
+    //          | "diminish" "(" material ")" ;
     private Ast.Material material() {
         if (match(IDENT)) return new Ast.Ref(previous());
 
@@ -134,7 +138,21 @@ public final class Parser {
             consume(RPAREN, "expected ')' after the argument");
             return new Ast.Retrograde(keyword, source);
         }
-        throw error(peek(), "expected a melody name or answer/transpose/invert/retrograde");
+        if (match(AUGMENT)) {
+            Token keyword = previous();
+            consume(LPAREN, "expected '(' after 'augment'");
+            Ast.Material source = material();
+            consume(RPAREN, "expected ')' after the argument");
+            return new Ast.Augment(keyword, source);
+        }
+        if (match(DIMINISH)) {
+            Token keyword = previous();
+            consume(LPAREN, "expected '(' after 'diminish'");
+            Ast.Material source = material();
+            consume(RPAREN, "expected ')' after the argument");
+            return new Ast.Diminish(keyword, source);
+        }
+        throw error(peek(), "expected a melody name or answer/transpose/invert/retrograde/augment/diminish");
     }
 
     // signedNumber = [ "-" ] NUMBER ;

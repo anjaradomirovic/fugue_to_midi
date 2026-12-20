@@ -12,13 +12,21 @@ public record Melody(List<Note> notes) {
     public static final int MIN_PITCH = 0;
     public static final int MAX_PITCH = 127;
 
-    public record Note(int pitch, int duration) {}
+    /** Pitch of a rest (a silence). Rests have a duration but no sound. */
+    public static final int REST_PITCH = -1;
+
+    public record Note(int pitch, int duration) {
+        public boolean isRest() { return pitch == REST_PITCH; }
+    }
 
     public Melody { notes = List.copyOf(notes); }
 
-    /** Decodes a NOTE token such as C4/4 or F#3/8. The lexer has already checked the spelling. */
+    /** Decodes a NOTE token such as C4/4 or F#3/8, or a REST token such as R/4. */
     public static Note decode(Token token) {
         String text = token.lexeme();
+        if (token.kind() == Token.Kind.REST) {
+            return new Note(REST_PITCH, 16 / Integer.parseInt(text.substring(2)));
+        }
         int i = 0;
         int base = switch (text.charAt(i++)) {
             case 'C' -> 0;
@@ -52,7 +60,7 @@ public record Melody(List<Note> notes) {
 
     public boolean fitsMidiRange() {
         for (Note note : notes) {
-            if (!inMidiRange(note.pitch())) return false;
+            if (!note.isRest() && !inMidiRange(note.pitch())) return false;
         }
         return true;
     }
@@ -60,16 +68,45 @@ public record Melody(List<Note> notes) {
     /** Every pitch moved by the given number of semitones. */
     public Melody transposed(int semitones) {
         List<Note> result = new ArrayList<>();
-        for (Note note : notes) result.add(new Note(note.pitch() + semitones, note.duration()));
+        for (Note note : notes) {
+            result.add(note.isRest() ? note : new Note(note.pitch() + semitones, note.duration()));
+        }
         return new Melody(result);
     }
 
     /** Intervals turned upside down around the first note. */
     public Melody inverted() {
-        if (notes.isEmpty()) return this;
-        int axis = notes.get(0).pitch();
+        int axis = -1;
+        for (Note note : notes) {                         // the first real note, rests are skipped
+            if (!note.isRest()) { axis = note.pitch(); break; }
+        }
+        if (axis < 0) return this;                        // only rests
         List<Note> result = new ArrayList<>();
-        for (Note note : notes) result.add(new Note(2 * axis - note.pitch(), note.duration()));
+        for (Note note : notes) {
+            result.add(note.isRest() ? note : new Note(2 * axis - note.pitch(), note.duration()));
+        }
+        return new Melody(result);
+    }
+
+    /** Every duration twice as long (augmentation). */
+    public Melody augmented() {
+        List<Note> result = new ArrayList<>();
+        for (Note note : notes) result.add(new Note(note.pitch(), note.duration() * 2));
+        return new Melody(result);
+    }
+
+    /** True if every duration can be halved (diminution needs even durations). */
+    public boolean canBeDiminished() {
+        for (Note note : notes) {
+            if (note.duration() % 2 != 0) return false;
+        }
+        return true;
+    }
+
+    /** Every duration half as long (diminution). Call canBeDiminished() first. */
+    public Melody diminished() {
+        List<Note> result = new ArrayList<>();
+        for (Note note : notes) result.add(new Note(note.pitch(), note.duration() / 2));
         return new Melody(result);
     }
 

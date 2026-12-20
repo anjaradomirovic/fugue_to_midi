@@ -31,12 +31,14 @@ public final class Ast {
     }
 
     /** Something that evaluates to a melody. */
-    public sealed interface Material permits Ref, Answer, Transpose, Invert, Retrograde {}
+    public sealed interface Material permits Ref, Answer, Transpose, Invert, Retrograde, Augment, Diminish {}
     public record Ref(Token name) implements Material {}
     public record Answer(Token keyword, Material source) implements Material {}
     public record Transpose(Token keyword, Material source, int semitones) implements Material {}
     public record Invert(Token keyword, Material source) implements Material {}
     public record Retrograde(Token keyword, Material source) implements Material {}
+    public record Augment(Token keyword, Material source) implements Material {}
+    public record Diminish(Token keyword, Material source) implements Material {}
 
     public static String format(Fugue fugue) {
         StringBuilder out = new StringBuilder("Fugue \"" + fugue.title() + "\"\n");
@@ -77,6 +79,12 @@ public final class Ast {
         } else if (material instanceof Retrograde retrograde) {
             line(out, depth, "Retrograde");
             formatMaterial(retrograde.source(), out, depth + 1);
+        } else if (material instanceof Augment augment) {
+            line(out, depth, "Augment");
+            formatMaterial(augment.source(), out, depth + 1);
+        } else if (material instanceof Diminish diminish) {
+            line(out, depth, "Diminish");
+            formatMaterial(diminish.source(), out, depth + 1);
         }
     }
 

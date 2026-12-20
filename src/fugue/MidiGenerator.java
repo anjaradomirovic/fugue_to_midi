@@ -83,6 +83,10 @@ public final class MidiGenerator {
             Melody melody = SemanticAnalyzer.evaluate(material, melodies);
             for (Melody.Note note : melody.notes()) {
                 long end = tick + (long) note.duration() * TICKS_PER_SIXTEENTH;
+                if (note.isRest()) {                       // a rest only moves time forward
+                    tick = end;
+                    continue;
+                }
                 track.add(new MidiEvent(
                         new ShortMessage(ShortMessage.NOTE_ON, channel, note.pitch(), VELOCITY), tick));
                 track.add(new MidiEvent(

@@ -6,13 +6,14 @@ public record Token(Kind kind, String lexeme, int line, int column) {
         // keywords
         FUGUE, KEY, TIME, TEMPO, VOICES, EXPOSITION,
         MAJOR, MINOR,
-        ANSWER, TRANSPOSE, INVERT, RETROGRADE,
+        ANSWER, TRANSPOSE, INVERT, RETROGRADE, AUGMENT, DIMINISH,
 
         // tokens with variable text
         IDENT,          // subject, alto, soprano
         NUMBER,         // 90, 4
         STRING_LITERAL, // "Little Fugue" (lexeme includes the quotes)
         NOTE,           // C4/4, F#3/8, Bb2/16
+        REST,           // R/4 (a silence of a quarter note)
         PITCHCLASS,     // C, F#, Bb (a pitch without octave, used only in the key header)
 
         // symbols

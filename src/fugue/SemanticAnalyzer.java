@@ -81,7 +81,7 @@ public final class SemanticAnalyzer {
             List<Melody.Note> notes = new ArrayList<>();
             for (Token token : definition.notes()) {
                 Melody.Note note = Melody.decode(token);
-                if (!Melody.inMidiRange(note.pitch())) {
+                if (!note.isRest() && !Melody.inMidiRange(note.pitch())) {
                     throw error(token, "note " + token.lexeme() + " is outside the MIDI range 0-127");
                 }
                 notes.add(note);
@@ -149,6 +149,17 @@ public final class SemanticAnalyzer {
         if (material instanceof Ast.Retrograde retrograde) {
             return checked(retrograde.keyword(), evaluate(retrograde.source(), melodies).reversed());
         }
+        if (material instanceof Ast.Augment augment) {
+            return evaluate(augment.source(), melodies).augmented();
+        }
+        if (material instanceof Ast.Diminish diminish) {
+            Melody source = evaluate(diminish.source(), melodies);
+            if (!source.canBeDiminished()) {
+                throw error(diminish.keyword(), "'diminish' needs every duration to be at least an eighth note "
+                        + "(a sixteenth note cannot be halved)");
+            }
+            return source.diminished();
+        }
         throw new IllegalStateException("Unknown material: " + material);
     }
 
@@ -164,6 +175,8 @@ public final class SemanticAnalyzer {
         if (material instanceof Ast.Answer answer) return answer.keyword();
         if (material instanceof Ast.Transpose transpose) return transpose.keyword();
         if (material instanceof Ast.Invert invert) return invert.keyword();
+        if (material instanceof Ast.Augment augment) return augment.keyword();
+        if (material instanceof Ast.Diminish diminish) return diminish.keyword();
         return ((Ast.Retrograde) material).keyword();
     }
 

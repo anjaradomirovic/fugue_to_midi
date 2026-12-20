@@ -4,14 +4,22 @@ import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.FlowLayout;
+import java.awt.FontMetrics;
+import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -26,16 +34,22 @@ import javax.sound.midi.MidiMessage;
 import javax.sound.midi.MidiSystem;
 import javax.sound.midi.Sequence;
 import javax.sound.midi.Sequencer;
+import javax.sound.midi.Synthesizer;
 import javax.sound.midi.ShortMessage;
 import javax.sound.midi.Track;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JFileChooser;
 import javax.swing.JPanel;
+import javax.swing.JSplitPane;
+import javax.swing.KeyStroke;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import javax.swing.JOptionPane;
 import javax.swing.Timer;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.BadLocationException;
 
 /**
@@ -67,6 +81,16 @@ public final class App {
     private final PianoRoll roll = new PianoRoll();
     private final Timer timer = new Timer(30, e -> updatePlayhead());
     private Sequencer sequencer;
+    private Synthesizer synthesizer;
+    private JFrame frame;
+    private File currentFile;                          // the program file that is open, or null
+
+    /**
+     * The sequencer reports the moment it SENDS a note, and the sound card plays it later,
+     * so the red line is drawn this many milliseconds behind the sequencer.
+     * If the line runs ahead of the sound, make it bigger; if it lags behind, make it smaller.
+     */
+    private static final long PLAYHEAD_DELAY_MICROS = 250_000;
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new App().show());
@@ -78,16 +102,29 @@ public final class App {
 
         JButton run = new JButton("Run");
         JButton stop = new JButton("Stop");
+        JButton open = new JButton("Open...");
+        JButton save = new JButton("Save...");
+        JButton export = new JButton("Export MIDI...");
         run.addActionListener(e -> run());
         stop.addActionListener(e -> stop());
+        open.addActionListener(e -> openFile());
+        save.addActionListener(e -> saveFile());
+        export.addActionListener(e -> exportMidi());
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
         buttons.add(run);
         buttons.add(stop);
+        buttons.add(open);
+        buttons.add(save);
+        buttons.add(export);
         buttons.add(status);
 
+        JScrollPane editorScroll = new JScrollPane(editor);
+        editorScroll.setRowHeaderView(new LineNumbers(editor));
+        editor.setRows(12);
+
         JPanel top = new JPanel(new BorderLayout());
-        top.add(new JScrollPane(editor), BorderLayout.CENTER);
+        top.add(editorScroll, BorderLayout.CENTER);
         top.add(buttons, BorderLayout.SOUTH);
 
         roll.setOnSeek(tick -> {                       // clicking the view jumps to that moment
@@ -97,15 +134,24 @@ public final class App {
             }
         });
 
-        JFrame frame = new JFrame("Fugue compiler");
+        frame = new JFrame("Fugue compiler");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) {
                 if (sequencer != null) sequencer.close();
+                if (synthesizer != null) synthesizer.close();
             }
         });
-        frame.add(top, BorderLayout.NORTH);
-        frame.add(roll, BorderLayout.CENTER);
+        // the divider between the editor and the piano roll can be dragged up and down
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, top, roll);
+        split.setContinuousLayout(true);
+        split.setOneTouchExpandable(true);
+        split.setResizeWeight(0.4);
+        roll.setMinimumSize(new Dimension(100, 150));
+        frame.add(split, BorderLayout.CENTER);
+        shortcut(frame, KeyEvent.VK_ENTER, "run", this::run);       // Ctrl+Enter
+        shortcut(frame, KeyEvent.VK_S, "save", this::saveFile);     // Ctrl+S
+        shortcut(frame, KeyEvent.VK_O, "open", this::openFile);     // Ctrl+O
         frame.setSize(1000, 760);
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
@@ -124,8 +170,12 @@ public final class App {
             showMessage("Compiled \"" + fugue.title() + "\"", false);
 
             if (sequencer == null) {
-                sequencer = MidiSystem.getSequencer();
+                // our own synthesizer, so that we know its latency (see EXTRA_DELAY_MICROS)
+                sequencer = MidiSystem.getSequencer(false);
+                synthesizer = MidiSystem.getSynthesizer();
+                synthesizer.open();
                 sequencer.open();
+                sequencer.getTransmitter().setReceiver(synthesizer.getReceiver());
             }
             sequencer.setSequence(sequence);
             sequencer.setTickPosition(0);
@@ -147,11 +197,107 @@ public final class App {
     private void updatePlayhead() {
         if (sequencer == null) return;
         if (sequencer.isRunning()) {
-            roll.setPosition(sequencer.getTickPosition());
+            roll.setPosition(audibleTick());
         } else {                                       // the fugue has finished
             timer.stop();
             roll.setPosition(0);
         }
+    }
+
+    /** The tick that is being heard right now: the sequencer position minus the playback delay. */
+    private long audibleTick() {
+        long delayMicros = PLAYHEAD_DELAY_MICROS;
+        double microsPerTick = sequencer.getTempoInMPQ() / sequencer.getSequence().getResolution();
+        long delayTicks = (long) (delayMicros / microsPerTick);
+        return Math.max(0, sequencer.getTickPosition() - delayTicks);
+    }
+
+    private static void shortcut(JFrame frame, int key, String name, Runnable action) {
+        frame.getRootPane().getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke(key, InputEvent.CTRL_DOWN_MASK), name);
+        frame.getRootPane().getActionMap().put(name, new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { action.run(); }
+        });
+    }
+
+    /** Loads a program from a text file into the editor. */
+    private void openFile() {
+        JFileChooser chooser = chooser("Open program", currentFile);
+        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        File file = chooser.getSelectedFile();
+        try {
+            editor.setText(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+            editor.setCaretPosition(0);
+            currentFile = file;
+            frame.setTitle("Fugue compiler - " + file.getName());
+            showMessage("Opened " + file.getName(), false);
+        } catch (IOException ex) {
+            showMessage("Cannot open the file: " + ex.getMessage(), true);
+        }
+    }
+
+    /** Saves the program text to a text file (.fuga). */
+    private void saveFile() {
+        JFileChooser chooser = chooser("Save program", currentFile);
+        if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        File file = withExtension(chooser.getSelectedFile(), ".fuga");
+        if (!confirmOverwrite(file)) return;
+        try {
+            Files.writeString(file.toPath(), editor.getText(), StandardCharsets.UTF_8);
+            currentFile = file;
+            frame.setTitle("Fugue compiler - " + file.getName());
+            showMessage("Saved " + file.getName(), false);
+        } catch (IOException ex) {
+            showMessage("Cannot save the file: " + ex.getMessage(), true);
+        }
+    }
+
+    /** Compiles the program in the editor and writes the result to a .mid file. */
+    private void exportMidi() {
+        try {
+            Ast.Fugue fugue = new Parser(Lexer.tokenize(editor.getText())).parse();
+            Map<String, Melody> melodies = SemanticAnalyzer.analyze(fugue);
+
+            File suggested = currentFile == null ? null
+                    : new File(currentFile.getParentFile(), baseName(currentFile) + ".mid");
+            JFileChooser chooser = chooser("Export MIDI", suggested);
+            chooser.setFileFilter(new FileNameExtensionFilter("MIDI files (*.mid)", "mid"));
+            if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+            File file = withExtension(chooser.getSelectedFile(), ".mid");
+            if (!confirmOverwrite(file)) return;
+
+            MidiGenerator.write(fugue, melodies, file);
+            showMessage("Exported " + file.getName(), false);
+        } catch (IllegalArgumentException ex) {
+            showMessage(ex.getMessage(), true);
+            moveCaretToError(ex.getMessage());
+        } catch (Exception ex) {
+            showMessage("Cannot export: " + ex.getMessage(), true);
+        }
+    }
+
+    private static JFileChooser chooser(String title, File start) {
+        JFileChooser chooser = new JFileChooser(start != null ? start.getParentFile() : new File("."));
+        chooser.setDialogTitle(title);
+        chooser.setFileFilter(new FileNameExtensionFilter("Fugue programs (*.fuga, *.txt)", "fuga", "txt"));
+        if (start != null) chooser.setSelectedFile(start);
+        return chooser;
+    }
+
+    private static File withExtension(File file, String extension) {
+        return file.getName().contains(".") ? file : new File(file.getPath() + extension);
+    }
+
+    private static String baseName(File file) {
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    private boolean confirmOverwrite(File file) {
+        return !file.exists() || JOptionPane.showConfirmDialog(frame,
+                file.getName() + " already exists. Overwrite it?", "Confirm",
+                JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION;
     }
 
     private void showMessage(String text, boolean error) {
@@ -170,6 +316,50 @@ public final class App {
             editor.setCaretPosition(editor.getLineStartOffset(line) + column);
         } catch (BadLocationException | NumberFormatException ex) {
             // the message had no usable position, leave the cursor alone
+        }
+    }
+
+    /** Line numbers next to the editor. */
+    static final class LineNumbers extends JPanel {
+        private final JTextArea area;
+
+        LineNumbers(JTextArea area) {
+            this.area = area;
+            setBackground(new Color(0xF3F3F3));
+            area.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+                @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { resize(); }
+                @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { resize(); }
+                @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { resize(); }
+            });
+            resize();
+        }
+
+        private void resize() {
+            FontMetrics fm = getFontMetrics(area.getFont());
+            int digits = String.valueOf(Math.max(1, area.getLineCount())).length();
+            setPreferredSize(new Dimension(fm.charWidth('0') * (digits + 1) + 10, 1));
+            revalidate();
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            g.setFont(area.getFont());
+            g.setColor(Color.GRAY);
+            FontMetrics fm = g.getFontMetrics();
+            java.awt.Rectangle clip = g.getClipBounds();
+            try {
+                int line = area.getLineOfOffset(area.viewToModel2D(new java.awt.Point(0, clip.y)));
+                for (; line < area.getLineCount(); line++) {
+                    java.awt.Rectangle r = area.modelToView2D(area.getLineStartOffset(line)).getBounds();
+                    if (r.y > clip.y + clip.height) break;
+                    String text = String.valueOf(line + 1);
+                    g.drawString(text, getWidth() - fm.stringWidth(text) - 6, r.y + r.height - fm.getDescent());
+                }
+            } catch (BadLocationException ex) {
+                // the text changed while painting, the next repaint will be correct
+            }
         }
     }
 
