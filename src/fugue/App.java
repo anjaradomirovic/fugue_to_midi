@@ -59,21 +59,30 @@ import javax.swing.text.BadLocationException;
  */
 public final class App {
     private static final String SAMPLE = """
-            fugue "Little Fugue" {
-                key C major;
-                time 4/4;
-                tempo 90;
-                voices soprano, alto, bass;
-
-                subject        = C4/4 D4/4 E4/4 C4/4 G4/2 E4/2 ;
-                countersubject = E4/4 F4/4 G4/4 E4/4 D4/2 C4/2 ;
-
-                exposition {
-                    alto    : subject, countersubject;
-                    soprano : answer(subject), countersubject;
-                    bass    : transpose(invert(subject), -12);
-                }
-            }
+            // Fugue in A minor - original piece in the style of J. S. Bach
+             fugue "Fugue in A minor" {
+                 key A minor; time 4/4; tempo 84; voices soprano, alto, bass;
+            
+                 subject = E5/8 A4/8 A4/16 G#4/16 A4/16 B4/16 C5/8 A4/8
+                           D5/16 C5/16 B4/16 C5/16 B4/8 E5/8
+                           D5/16 C5/16 B4/16 A4/16 G#4/8 B4/8 A4/4 ;
+            
+                 countersubject = G#4/4 C5/8 A4/8 C5/4 A4/8 G4/8
+                                  B4/4 A4/8 G4/8 B4/4 C5/8 A4/8 ;
+            
+                 free = E4/8 F4/8 E4/8 F4/8 E4/8 C4/8 A3/8 G3/8
+                        G#3/8 G3/8 A3/8 G3/8 G#3/8 G3/8 A3/8 F3/8 ;
+            
+                 codaSoprano = F5/4 E5/4 B4/4 G#4/4 A4/1 ;
+                 codaAlto    = D4/4 C4/4 B3/4 E4/4 C4/1 ;
+                 codaBass    = D3/2 E3/2 A2/1 ;
+            
+                 exposition {
+                     alto    : subject, countersubject, free, codaAlto;
+                     soprano : answer(subject), countersubject, codaSoprano;
+                     bass    : transpose(subject, -24), codaBass;
+                 }
+             }
             """;
 
     private final JTextArea editor = new JTextArea(SAMPLE, 15, 70);
@@ -102,9 +111,9 @@ public final class App {
 
         JButton run = new JButton("Run");
         JButton stop = new JButton("Stop");
-        JButton open = new JButton("Open...");
-        JButton save = new JButton("Save...");
-        JButton export = new JButton("Export MIDI...");
+        JButton open = new JButton("Open");
+        JButton save = new JButton("Save");
+        JButton export = new JButton("Export MIDI");
         run.addActionListener(e -> run());
         stop.addActionListener(e -> stop());
         open.addActionListener(e -> openFile());
